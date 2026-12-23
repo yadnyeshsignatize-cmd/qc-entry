@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<meta name="referrer" content="no-referrer">
+<title>Signatize QC</title>
+<style>
+:root{color-scheme:light;--ink:#19232b;--muted:#52616b;--line:#c9d4d8;--teal:#0c5e58;--red:#a32934}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:#f3f6f6;color:var(--ink);font:17px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px 16px 40px}
+h1{font-size:26px;line-height:1.15;margin:0}.where{margin:4px 0 18px;color:var(--muted)}
+fieldset{border:0;margin:0 0 20px;padding:0;min-width:0}legend,.label{display:block;font-weight:700;margin:0 0 7px;padding:0}
+.opt{font-weight:400;color:var(--muted)}
+input[type=text],input[type=date]{width:100%;height:54px;padding:0 14px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:inherit;font:inherit;font-size:20px;appearance:none}
+.row{display:grid;align-items:end;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-bottom:20px}
+.tiles{display:grid;gap:9px}.tiles.leads{grid-template-columns:repeat(auto-fit,minmax(100px,1fr))}
+.tile{position:relative}.tile input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.tile span{display:flex;align-items:center;min-height:54px;padding:10px 14px;border:1.5px solid var(--line);border-radius:10px;background:#fff;font-weight:600}
+.leads .tile span{justify-content:center;padding:10px 6px}
+.tile input:checked+span{background:var(--teal);border-color:var(--teal);color:#fff}
+.defects .tile input:checked+span{background:var(--red);border-color:var(--red)}
+:focus-visible,.tile input:focus-visible+span{outline:3px solid #1868a1;outline-offset:2px}
+button,.photo{display:flex;align-items:center;justify-content:center;width:100%;min-height:54px;padding:10px 16px;border-radius:10px;border:1.5px solid var(--teal);background:#fff;color:var(--teal);font:inherit;font-weight:700;cursor:pointer}
+button.main{background:var(--teal);color:#fff;font-size:20px;min-height:62px}button:disabled{opacity:.6}
+#ok{margin-bottom:20px}#ok[aria-pressed=true]{background:#dcefec}
+.photo{position:relative}.photo input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+#preview{display:block;max-width:100%;max-height:220px;border-radius:10px;margin-bottom:9px}
+#msg{margin:0 0 12px;color:var(--red);font-weight:700}#msg:empty{display:none}
+#done{text-align:center;padding:36px 0}#done h1{color:var(--teal);font-size:32px}#sum{margin:12px 0 26px}
+</style>
+</head>
+<body><main>
+<section id="stop"><h1>Signatize QC</h1><p id="stopText" role="status">Loading…</p><button type="button" id="retry" hidden>Try again</button></section>
+<form id="form" hidden novalidate>
+  <h1 id="dept"></h1><p class="where" id="where"></p>
+  <fieldset id="leadBox"><legend>Team leader</legend><div class="tiles leads" id="leads"></div></fieldset>
+  <div class="row">
+    <div id="tableBox"><label class="label" for="table">Table / Line No.</label><input type="text" id="table" maxlength="30" autocomplete="off"></div>
+    <div><label class="label" for="date">Inspection date</label><input type="date" id="date"></div>
+  </div>
+  <div class="row">
+    <div><label class="label" for="lot">Lot quantity <span class="opt">(optional)</span></label><input type="text" inputmode="numeric" id="lot" maxlength="7" autocomplete="off"></div>
+    <div><label class="label" for="checked">Products checked</label><input type="text" inputmode="numeric" id="checked" maxlength="7" autocomplete="off"></div>
+  </div>
+  <button type="button" id="ok" aria-pressed="false">All OK – nothing faulty</button>
+  <div id="faultBox">
+    <fieldset><legend>Defects found</legend><div class="tiles defects" id="defects"></div></fieldset>
+    <fieldset><label class="label" for="other">Other defect <span class="opt">(optional)</span></label><input type="text" id="other" maxlength="200" autocomplete="off"></fieldset>
+    <fieldset><label class="label" for="faulty">Faulty pieces</label><input type="text" inputmode="numeric" id="faulty" maxlength="7" autocomplete="off"></fieldset>
+    <fieldset><img id="preview" alt="Selected photo" hidden><label class="photo"><span id="photoText">Add photo (optional)</span><input type="file" id="photo" accept="image/*"></label></fieldset>
+  </div>
+  <p id="msg" role="alert"></p>
+  <button type="submit" class="main" id="send">Submit</button>
+</form>
+<section id="done" hidden><h1 tabindex="-1" id="saved">Saved</h1><p id="sum"></p><button type="button" class="main" id="again">New entry</button></section>
+</main>
+<script>
+const API = 'https://script.google.com/macros/s/AKfycbxPkaD7Ix9bfIHISxgwMSPL-QA2RN1PqRIDa8TVPSj1nh8_Dc7QoY8PdDjobeFsa-DO/exec';
+const code = decodeURIComponent(location.hash.slice(1)).trim().toUpperCase(); // the table code comes from the QR
+let cfg = { code };
+// Sent without cookies, so the Google accounts on the phone make no difference
+async function call(data) {
+  const r = await fetch(API, { method: 'POST', credentials: 'omit', body: JSON.stringify(data) }), out = await r.json();
+  if (out.error) { const e = new Error(out.error); e.known = true; throw e; }
+  return out;
+}
+const $ = id => document.getElementById(id);
+const memory = { get(k) { try { return localStorage.getItem('qc:' + cfg.code + ':' + k) || ''; } catch (e) { return ''; } },
+  set(k, v) { try { localStorage.setItem('qc:' + cfg.code + ':' + k, v); } catch (e) {} } };
+const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+let id, photo = '', allOk = false, reading = false;
+
+function newId() {
+  const b = crypto.getRandomValues(new Uint8Array(16)), h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
+  return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-');
+}
+function tile(box, type, name, value) {
+  const l = document.createElement('label'), i = document.createElement('input'), s = document.createElement('span');
+  l.className = 'tile'; i.type = type; i.name = name; i.value = value; s.textContent = value; l.append(i, s); box.append(l);
+  return i;
+}
+function setOk(on) { allOk = on; $('ok').setAttribute('aria-pressed', on); $('ok').textContent = on ? '✓ All OK – tap to undo' : 'All OK – nothing faulty'; $('faultBox').hidden = on; $('msg').textContent = ''; }
+function clearPhoto() { photo = ''; $('photo').value = ''; $('preview').hidden = true; $('photoText').textContent = 'Add photo (optional)'; }
+function reset() {
+  id = newId();
+  ['lot', 'checked', 'other', 'faulty'].forEach(k => $(k).value = '');
+  document.querySelectorAll('#defects input').forEach(i => i.checked = false);
+  $('date').max = $('date').value = today(); clearPhoto(); setOk(false);
+  $('done').hidden = true; $('form').hidden = false; scrollTo(0, 0);
+}
+function fail(text, el) { $('msg').textContent = text; if (el) el.focus(); }
+
+// Makes the picture small enough to send on a slow connection
+$('photo').onchange = async () => {
+  const f = $('photo').files[0]; if (!f) return;
+  reading = true; $('photoText').textContent = 'Reading photo…';
+  const url = URL.createObjectURL(f);
+  try {
+    const img = new Image(); img.src = url; await img.decode();
+    const k = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(img, 0, 0, c.width, c.height);
+    photo = c.toDataURL('image/jpeg', .8);
+    $('preview').src = photo; $('preview').hidden = false; $('photoText').textContent = 'Change photo'; $('msg').textContent = '';
+  } catch (e) { clearPhoto(); fail('That photo could not be opened. Please take it again.'); }
+  finally { URL.revokeObjectURL(url); reading = false; }
+};
+$('ok').onclick = () => setOk(!allOk);
+$('again').onclick = reset;
+['lot', 'checked', 'faulty'].forEach(k => $(k).oninput = () => $(k).value = $(k).value.replace(/\D/g, ''));
+
+$('form').onsubmit = async ev => {
+  ev.preventDefault(); $('msg').textContent = '';
+  const lead = cfg.leaders.length === 1 ? cfg.leaders[0] : (document.querySelector('#leads input:checked') || {}).value;
+  const defects = allOk ? [] : [...document.querySelectorAll('#defects input:checked')].map(i => i.value);
+  const other = allOk ? '' : $('other').value.trim(), faulty = allOk ? '0' : $('faulty').value, checked = $('checked').value;
+  if (!lead) return fail('Choose the team leader.', document.querySelector('#leads input'));
+  if (!$('date').value || $('date').value > today()) return fail('Check the inspection date.', $('date'));
+  if (!(Number(checked) > 0)) return fail('Enter how many products were checked.', $('checked'));
+  if (!allOk && !defects.length && !other) return fail('Tap the defect you found, or tap All OK.', document.querySelector('#defects input'));
+  if (!allOk && !(Number(faulty) > 0)) return fail('Enter how many pieces were faulty.', $('faulty'));
+  if (Number(faulty) > Number(checked)) return fail('Faulty pieces cannot be more than products checked.', $('faulty'));
+  if (reading) return fail('The photo is still loading. Wait a moment and submit again.');
+  memory.set('lead', lead); memory.set('table', $('table').value.trim());
+  $('send').disabled = true; $('send').textContent = 'Saving…';
+  const end = () => { $('send').disabled = false; $('send').textContent = 'Submit'; };
+  try {
+    await call({ action: 'save', id, code: cfg.code, lead, table: $('table').value, date: $('date').value, lot: $('lot').value, checked, faulty, defects, other, photo: allOk ? '' : photo });
+    $('sum').textContent = lead + ' · ' + checked + ' checked · ' + (allOk ? 'all OK' : faulty + ' faulty');
+    $('form').hidden = true; $('done').hidden = false; scrollTo(0, 0); $('saved').focus();
+  } catch (err) { fail(err.known ? err.message : 'Not saved. Check the internet and press Submit again.'); }
+  end();
+};
+
+function show() {
+  $('stop').hidden = true;
+  $('dept').textContent = cfg.department + ' QC';
+  $('where').textContent = [cfg.location, cfg.leaders.length === 1 ? cfg.leaders[0] : '', cfg.table && 'Table ' + cfg.table].filter(Boolean).join(' · ');
+  $('leadBox').hidden = cfg.leaders.length === 1; $('tableBox').hidden = !!cfg.table;
+  cfg.leaders.forEach(n => tile($('leads'), 'radio', 'lead', n).checked = n === memory.get('lead'));
+  cfg.defects.forEach(d => tile($('defects'), 'checkbox', 'defect', d));
+  $('table').value = memory.get('table'); reset();
+}
+async function start() {
+  $('retry').hidden = true; $('stopText').textContent = 'Loading…';
+  try { cfg = await call({ action: 'config', code }); show(); }
+  catch (err) { $('stopText').textContent = err.known ? err.message : 'Could not load. Check the internet.'; $('retry').hidden = !!err.known; }
+}
+$('retry').onclick = start;
+addEventListener('hashchange', () => location.reload());
+start();
+</script>
+</body>
+</html>
