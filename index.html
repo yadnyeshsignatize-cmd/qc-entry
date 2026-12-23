@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
+<link rel="preconnect" href="https://script.google.com" crossorigin>
+<link rel="preconnect" href="https://script.googleusercontent.com" crossorigin>
 <meta name="referrer" content="no-referrer">
 <title>Signatize QC</title>
 <style>
@@ -135,19 +137,37 @@ $('form').onsubmit = async ev => {
   end();
 };
 
+// Draws the page from cfg. Safe to call again while someone is filling it in: their choices are kept.
 function show() {
+  const lead = (document.querySelector('#leads input:checked') || {}).value || memory.get('lead');
+  const ticked = [...document.querySelectorAll('#defects input:checked')].map(i => i.value);
   $('stop').hidden = true;
   $('dept').textContent = cfg.department + ' QC';
   $('where').textContent = [cfg.location, cfg.leaders.length === 1 ? cfg.leaders[0] : '', cfg.table && 'Table ' + cfg.table].filter(Boolean).join(' · ');
   $('leadBox').hidden = cfg.leaders.length === 1; $('tableBox').hidden = !!cfg.table;
-  cfg.leaders.forEach(n => tile($('leads'), 'radio', 'lead', n).checked = n === memory.get('lead'));
-  cfg.defects.forEach(d => tile($('defects'), 'checkbox', 'defect', d));
-  $('table').value = memory.get('table'); reset();
+  $('leads').replaceChildren(); $('defects').replaceChildren();
+  cfg.leaders.forEach(n => tile($('leads'), 'radio', 'lead', n).checked = n === lead);
+  cfg.defects.forEach(d => tile($('defects'), 'checkbox', 'defect', d).checked = ticked.includes(d));
 }
+function stop(text, again) {
+  $('form').hidden = $('done').hidden = true; $('stop').hidden = false;
+  $('stopText').textContent = text; $('retry').hidden = !again;
+}
+// Opens at once with the lists saved on this phone, then checks the Sheet for changes in the background
 async function start() {
-  $('retry').hidden = true; $('stopText').textContent = 'Loading…';
-  try { cfg = await call({ action: 'config', code }); show(); }
-  catch (err) { $('stopText').textContent = err.known ? err.message : 'Could not load. Check the internet.'; $('retry').hidden = !!err.known; }
+  let old = '';
+  try { old = memory.get('cfg'); if (old) { cfg = JSON.parse(old); show(); } } catch (e) { old = ''; cfg = { code }; }
+  if (old) { $('table').value = memory.get('table'); reset(); } else stop('Loading…');
+  try {
+    const fresh = await call({ action: 'config', code }), text = JSON.stringify(fresh);
+    memory.set('cfg', text);
+    if (text === old) return;
+    cfg = fresh; show();
+    if (!old) { $('table').value = memory.get('table'); reset(); }
+  } catch (err) {
+    if (err.known) { memory.set('cfg', ''); stop(err.message); }
+    else if (!old) stop('Could not load. Check the internet.', true);
+  }
 }
 $('retry').onclick = start;
 addEventListener('hashchange', () => location.reload());
